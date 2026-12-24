@@ -33,16 +33,19 @@ export function estimate(model, animal) {
   const extra = (+animal.vaccinated === 2 ? ONE_OFF.vaccinated : 0) + (+animal.sterilized === 2 ? ONE_OFF.sterilized[animal.type === "cat" ? "cat" : "dog"] : 0);
   const raw = days * rate + extra; return { p, days, low: d[lo], high: d[hi], rate, extra, goal: Math.min(raw, RULES.maxCover), capped: raw > RULES.maxCover };
 }
-// Share a pool by uncovered need. No rescuer gets more than 30% of it; whatever can't be placed is carried over.
-export function split(animals, pool) {
-  const left = animals.map(a => Math.max(a.goal - a.covered, 0)), out = animals.map(() => 0), used = {}, cap = pool * RULES.rescuerShare; let rest = pool;
-  for (let round = 0; round < 50 && rest > 0.005; round++) {
-    const room = animals.map((a, i) => Math.min(left[i] - out[i], cap - (used[a.rescuer] || 0))), w = left.map((v, i) => room[i] > 0.005 ? v - out[i] : 0), sum = w.reduce((p, q) => p + q, 0);
-    if (sum <= 0) break; let given = 0;
-    animals.forEach((a, i) => { if (w[i] <= 0) return; const g = Math.min(rest * w[i] / sum, left[i] - out[i], cap - (used[a.rescuer] || 0)); if (g > 0) { out[i] += g; used[a.rescuer] = (used[a.rescuer] || 0) + g; given += g; } });
-    rest -= given; if (given < 0.005) break;
-  }
-  const shares = out.map(v => Math.floor(v * 100) / 100); return { shares, carried: Math.round((pool - shares.reduce((p, q) => p + q, 0)) * 100) / 100 };
+// Chance that an animal is still waiting on a given day: straight lines between the class edges, flat after 90 days. Same as fundml/model.py.
+export function stillWaiting(p, day) {
+  const x = [0, 7, 30, 90, 120], s = [1 - p[0], 1 - p[0] - p[1], p[3] + p[4], p[4], p[4]]; if (day >= 120) return s[4];
+  const k = x.findIndex((v, i) => day < x[i + 1]); return s[k] + (s[k + 1] - s[k]) * (day - x[k]) / (x[k + 1] - x[k]);
+}
+// Share a pool five days of care at a time: vet care first, then the days most likely to be needed. No rescuer gets more than 30%; the rest is carried over.
+export function split(animals, pool, step = 5) {
+  const out = animals.map(() => 0), used = {}, cap = pool * RULES.rescuerShare, parts = [];
+  animals.forEach((a, i) => { let room = a.goal - a.covered, vet = Math.max(a.extra - a.covered, 0), day = Math.max(a.covered - a.extra, 0) / a.rate;
+    for (let n = 0; room > 0.005; n++) { const isVet = vet > 0.005, amount = Math.min(step * a.rate, room, isVet ? vet : Infinity); parts.push({ i, n, amount, need: isVet ? 1 : stillWaiting(a.p, day + step / 2) }); room -= amount; if (isVet) vet -= amount; else day += step; } });
+  parts.sort((x, y) => y.need - x.need || x.n - y.n); let rest = pool;
+  for (const { i, amount } of parts) { const who = animals[i].rescuer, g = Math.min(rest, amount, cap - (used[who] || 0)); if (g > 0) { out[i] += g; used[who] = (used[who] || 0) + g; rest -= g; } }
+  const shares = out.map(v => Math.floor(v * 100 + 1e-6) / 100); return { shares, carried: Math.round((pool - shares.reduce((p, q) => p + q, 0)) * 100) / 100 };
 }
 // An animal went home after some days: what was paid for it but not needed. Vet care counts as spent first.
 export const unused = (a, days) => Math.round(Math.max(a.covered - a.extra - Math.max(days, 0) * a.rate, 0) * 100) / 100;
