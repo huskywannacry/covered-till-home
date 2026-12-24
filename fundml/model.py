@@ -51,10 +51,19 @@ def share_by_day(p, cost, pool, step=5):
     return paid.reshape(amount.shape).sum(1)
 
 
-def policy_test(df, p, true_days, weeks=200, seed=1):
+def share_fairly(p, cost, pool, is_cat):
+    """Split the pool between dogs and cats by expected need, then pay day by day inside each part. One shared pool would favour dogs."""
+    need = (p @ CLASS_DAYS) * cost; out = np.zeros(len(cost))
+    for m in (is_cat, ~is_cat):
+        if m.any(): out[m] = share_by_day(p[m], cost[m], pool * need[m].sum() / need.sum())
+    return out
+
+
+def policy_test(df, p, true_days, weeks=200, seed=1, by_kind=False):
     """Draw groups of 40 held-out listings, share a pool worth 40% of true need, and measure how much true need is met."""
-    r = np.random.default_rng(seed); cost = daily_cost(df); true, pred = true_days * cost, (p @ CLASS_DAYS) * cost
-    res = {k: [] for k in ("equal", "newest_first", "cost_only", "average_wait", "model", "perfect_knowledge")}
+    r = np.random.default_rng(seed); cost = daily_cost(df); true, pred = true_days * cost, (p @ CLASS_DAYS) * cost; cat = (df.Type == 2).to_numpy(); young = (df.Age <= 3).to_numpy()
+    kinds = {"dogs": ~cat, "cats": cat, "3 months or younger": young, "older": ~young}; met = {}
+    res = {k: [] for k in ("equal", "newest_first", "cost_only", "average_wait", "one_pool", "model", "perfect_knowledge")}
     for _ in range(weeks):
         i = r.choice(len(df), 40, replace=False); t, pool = true[i], 0.4 * true[i].sum()
         if pool <= 0: continue
@@ -62,8 +71,12 @@ def policy_test(df, p, true_days, weeks=200, seed=1):
         for j in range(40):
             newest[j] = min(left, pred[i][j]); left -= newest[j]
         alloc = {"equal": np.full(40, pool / 40), "newest_first": newest, "cost_only": pool * cost[i] / cost[i].sum(),
-                 "average_wait": pool * pred[i] / pred[i].sum(), "model": share_by_day(p[i], cost[i], pool), "perfect_knowledge": pool * t / t.sum()}
-        for k, a in alloc.items(): res[k].append(np.minimum(a, t).sum() / t.sum())
+                 "average_wait": pool * pred[i] / pred[i].sum(), "one_pool": share_by_day(p[i], cost[i], pool), "model": share_fairly(p[i], cost[i], pool, cat[i]), "perfect_knowledge": pool * t / t.sum()}
+        for k, a in alloc.items():
+            paid = np.minimum(a, t); res[k].append(paid.sum() / t.sum())
+            if by_kind:
+                for g, m in kinds.items(): s = met.setdefault(k, {}).setdefault(g, [0.0, 0.0]); s[0] += paid[m[i]].sum(); s[1] += t[m[i]].sum()
+    if by_kind: return {k: {g: round(float(a / b), 4) for g, (a, b) in v.items()} for k, v in met.items()}
     return {k: round(float(np.mean(v)), 4) for k, v in res.items()}
 
 
@@ -109,7 +122,7 @@ def evaluate(df):
         m = m.to_numpy()
         if m.sum() >= 30:
             seg[name] = {"n": int(m.sum()), "mae_days": round(float(np.abs(e - true_days)[m].mean()), 2), "bias_days": round(float((e - true_days)[m].mean()), 2)}
-    out["segments"] = seg; out["share_of_need_met"] = policy_test(df, p, true_days, weeks=600)
+    out["segments"] = seg; out["share_of_need_met"] = policy_test(df, p, true_days, weeks=600); out["share_by_kind"] = policy_test(df, p, true_days, weeks=600, by_kind=True)
     redo = []                                                   # the same model on four more ways to divide the rescuers
     for s in range(1, 5):
         q = np.zeros(n)

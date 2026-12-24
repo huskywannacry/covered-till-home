@@ -22,3 +22,6 @@ test("the pool pays vet care first, then the days most likely to be needed", () 
   const long = [0, 0, 0.1, 0.2, 0.7], short = [0.1, 0.7, 0.1, 0.05, 0.05], a = (rescuer, p, extra = 0) => ({ rescuer, p, extra, rate: 4, goal: 400, covered: 0 });
   for (const p of [long, short]) { let last = 1; for (let d = 0; d <= 130; d++) { const s = stillWaiting(p, d); assert.ok(s <= last + 1e-12 && s >= 0); last = s; } }
   const { shares } = split([a("A", long), a("B", short), a("C", short), a("D", short, 100)], 400); assert.ok(shares[3] >= 100 && shares[0] > shares[1] && Math.abs(shares[1] - shares[2]) <= 20); });
+test("dogs and cats get equal shares of their open need when no cap applies", () => {
+  const p = [0.05, 0.2, 0.25, 0.2, 0.3], list = Array.from({ length: 20 }, (_, i) => ({ rescuer: "R" + i, type: i % 2 ? "cat" : "dog", p: i % 2 ? [0.2, 0.4, 0.2, 0.1, 0.1] : p, extra: 0, rate: i % 2 ? 2.7 : 4, goal: i % 2 ? 100 : 250, covered: 0 }));
+  const { shares } = split(list, 1000), part = k => list.reduce((s, a, i) => s + (a.type === k ? shares[i] : 0), 0) / list.reduce((s, a) => s + (a.type === k ? a.goal : 0), 0); assert.ok(Math.abs(part("dog") - part("cat")) < 0.01, part("dog") + " " + part("cat")); });

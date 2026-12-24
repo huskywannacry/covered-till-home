@@ -1,6 +1,6 @@
 import numpy as np
 from fundml.data import FEATURES, breed_table, featurize, synthetic
-from fundml.model import daily_cost, policy_test, rescuer_folds, share_by_day, still_waiting
+from fundml.model import daily_cost, policy_test, rescuer_folds, share_by_day, share_fairly, still_waiting
 from fundml.data import CLASS_DAYS
 
 
@@ -20,6 +20,8 @@ def test_share_by_day_spends_the_pool_and_respects_goals():
     p = np.random.default_rng(0).dirichlet(np.ones(5), 40); c = np.full(40, 4.0); goal = p @ CLASS_DAYS * c
     for pool in (0, 50, 0.4 * goal.sum(), 10 * goal.sum()):
         a = share_by_day(p, c, pool); assert (a <= goal + 1e-6).all() and abs(a.sum() - min(pool, goal.sum())) < 1e-6
+    cat = np.arange(40) % 2 == 0; f = share_fairly(p, c, 0.4 * goal.sum(), cat)
+    assert abs(f.sum() - 0.4 * goal.sum()) < 1e-6 and abs(f[cat].sum() / goal[cat].sum() - f[~cat].sum() / goal[~cat].sum()) < 1e-6
     w = still_waiting(p, np.arange(0, 121)); assert (np.diff(w, axis=1) <= 1e-12).all()
 
 

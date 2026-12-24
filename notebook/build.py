@@ -68,7 +68,7 @@ One rescuer can post dozens of similar animals. A random split would put some of
 Three baselines: the same guess for everyone, a rule by age and animal type, and logistic regression on the same features.
 """)
 code(f"PARAMS = {model.PARAMS!r}\nROUNDS = {model.ROUNDS}\nDAILY = {model.DAILY!r}  # RM per animal per day. Cat and medium dog: an SPCA sponsorship programme (RM 80 and RM 120 a month). Other sizes: our assumption\n\n\n"
-     + src(model.fit, model.rescuer_folds, model.daily_cost, model.still_waiting, model.share_by_day, model.policy_test, model.pool_checks, model.evaluate))
+     + src(model.fit, model.rescuer_folds, model.daily_cost, model.still_waiting, model.share_by_day, model.share_fairly, model.policy_test, model.pool_checks, model.evaluate))
 code("""
 metrics = evaluate(df)
 o = metrics["other_splits"]; print(f"our model on four other ways to divide the rescuers: kappa {min(o['qwk']):.3f} to {max(o['qwk']):.3f}, error {min(o['mae_days']):.1f} to {max(o['mae_days']):.1f} days")
@@ -95,17 +95,19 @@ Averages are close to the truth across the whole range, so the predictions are f
 
 ## Does it help share out money?
 
-This is the job the model does in the product. Each week a pool of donations is shared among waiting animals. We draw groups of 40 unseen listings, give each group a pool worth 40% of its real need, and compare six ways to share it.
+This is the job the model does in the product. Each week a pool of donations is shared among waiting animals. We draw groups of 40 unseen listings, give each group a pool worth 40% of its real need, and compare seven ways to share it.
 
-Our rule uses the whole prediction, not just its average. It pays for care five days at a time and always picks the days most likely to be needed: almost every animal is still here next week, but only some will be here in month three.
+Our rule uses the whole prediction, not just its average. It pays for care five days at a time and always picks the days most likely to be needed: almost every animal is still here next week, but only some will be here in month three. A ringgit spent on a given day is useful only if the animal is still waiting then, so the best use of the next ringgit is the day with the highest chance, whatever that animal costs per day.
+
+With one shared pool this rule favours dogs, because they wait longer. So we first split the pool between dogs and cats by expected need.
 
  Money above an animal's real need counts as wasted, although the product would move it on to the next animal.
 """)
 code("""
 r = metrics["share_of_need_met"]
-label = {"newest_first": "newest first", "equal": "equal shares", "cost_only": "by daily cost only", "average_wait": "by average predicted wait", "model": "by the days most likely needed (ours)", "perfect_knowledge": "if we knew the future"}
+label = {"newest_first": "newest first", "equal": "equal shares", "cost_only": "by daily cost only", "average_wait": "by average predicted wait", "one_pool": "days most likely needed, one pool", "model": "days most likely needed, fair pools (ours)", "perfect_knowledge": "if we knew the future"}
 fig, ax = plt.subplots(figsize=(8, 3.2)); k = list(label)[::-1]
-ax.barh([label[x] for x in k], [100 * r[x] for x in k], color=["#c9d3d6"] + ["#0f5c63"] + ["#9aa8ad"] * 4)
+ax.barh([label[x] for x in k], [100 * r[x] for x in k], color=["#c9d3d6"] + ["#0f5c63"] + ["#9aa8ad"] * 5)
 for i, x in enumerate(k): ax.text(100 * r[x] + .3, i, f"{100 * r[x]:.1f}%", va="center")
 ax.set(xlabel="share of real need met", xlim=(0, 45)); plt.tight_layout(); plt.show()
 g = metrics["pool"]["split_gain"]
@@ -122,6 +124,15 @@ r2 = metrics["share_random_days"]
 print("share of need met with random waits:  " + ",  ".join(f"{label[k]} {100 * r2[k]:.1f}%" for k in label))
 """)
 md("""
+
+## Who gains and who loses?
+""")
+code("""
+k = {"equal": "equal shares", "cost_only": "by daily cost only", "one_pool": "one pool", "model": "fair pools (ours)"}
+pd.DataFrame({v: metrics["share_by_kind"][a] for a, v in k.items()}).map("{:.1%}".format).rename_axis("share of real need met")
+""")
+md("""
+Splitting the pool costs almost nothing overall and lifts cats close to dogs. One gap stays: very young animals get less than older ones, because most of them find homes quickly.
 
 ## One animal is a guess, a group is a budget
 """)

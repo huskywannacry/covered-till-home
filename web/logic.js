@@ -38,13 +38,16 @@ export function stillWaiting(p, day) {
   const x = [0, 7, 30, 90, 120], s = [1 - p[0], 1 - p[0] - p[1], p[3] + p[4], p[4], p[4]]; if (day >= 120) return s[4];
   const k = x.findIndex((v, i) => day < x[i + 1]); return s[k] + (s[k + 1] - s[k]) * (day - x[k]) / (x[k + 1] - x[k]);
 }
-// Share a pool five days of care at a time: vet care first, then the days most likely to be needed. No rescuer gets more than 30%; the rest is carried over.
+// Share a pool. Dogs and cats get parts sized by the need still open; each part pays for vet care first, then care five days at a time,
+// always the days most likely to be needed. No rescuer gets more than 30%. Money one part can't use goes to the other; the rest is carried over.
 export function split(animals, pool, step = 5) {
-  const out = animals.map(() => 0), used = {}, cap = pool * RULES.rescuerShare, parts = [];
-  animals.forEach((a, i) => { let room = a.goal - a.covered, vet = Math.max(a.extra - a.covered, 0), day = Math.max(a.covered - a.extra, 0) / a.rate;
+  const out = animals.map(() => 0), used = {}, cap = pool * RULES.rescuerShare, open = animals.map(a => Math.max(a.goal - a.covered, 0)), total = open.reduce((p, q) => p + q, 0), parts = [];
+  animals.forEach((a, i) => { let room = open[i], vet = Math.max(a.extra - a.covered, 0), day = Math.max(a.covered - a.extra, 0) / a.rate;
     for (let n = 0; room > 0.005; n++) { const isVet = vet > 0.005, amount = Math.min(step * a.rate, room, isVet ? vet : Infinity); parts.push({ i, n, amount, need: isVet ? 1 : stillWaiting(a.p, day + step / 2) }); room -= amount; if (isVet) vet -= amount; else day += step; } });
-  parts.sort((x, y) => y.need - x.need || x.n - y.n); let rest = pool;
-  for (const { i, amount } of parts) { const who = animals[i].rescuer, g = Math.min(rest, amount, cap - (used[who] || 0)); if (g > 0) { out[i] += g; used[who] = (used[who] || 0) + g; rest -= g; } }
+  parts.sort((x, y) => y.need - x.need || x.n - y.n);
+  const pay = (money, list) => { for (const t of list) { const who = animals[t.i].rescuer, g = Math.min(money, t.amount, cap - (used[who] || 0)); if (g > 0) { out[t.i] += g; used[who] = (used[who] || 0) + g; t.amount -= g; money -= g; } } return money; };
+  let rest = 0; for (const cat of [true, false]) { const mine = t => (animals[t.i].type === "cat") === cat, need = open.reduce((s, v, i) => s + ((animals[i].type === "cat") === cat ? v : 0), 0); rest += pay(total ? pool * need / total : 0, parts.filter(mine)); }
+  if (rest > 0.005) pay(rest, parts);
   const shares = out.map(v => Math.floor(v * 100 + 1e-6) / 100); return { shares, carried: Math.round((pool - shares.reduce((p, q) => p + q, 0)) * 100) / 100 };
 }
 // An animal went home after some days: what was paid for it but not needed. Vet care counts as spent first.
