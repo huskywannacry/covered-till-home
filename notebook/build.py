@@ -68,7 +68,7 @@ One rescuer can post dozens of similar animals. A random split would put some of
 Three baselines: the same guess for everyone, a rule by age and animal type, and logistic regression on the same features.
 """)
 code(f"PARAMS = {model.PARAMS!r}\nROUNDS = {model.ROUNDS}\nDAILY = {model.DAILY!r}  # RM per animal per day. Cat and medium dog: an SPCA sponsorship programme (RM 80 and RM 120 a month). Other sizes: our assumption\n\n\n"
-     + src(model.fit, model.rescuer_folds, model.daily_cost, model.policy_test, model.pool_checks, model.evaluate))
+     + src(model.fit, model.rescuer_folds, model.daily_cost, model.still_waiting, model.share_by_day, model.policy_test, model.pool_checks, model.evaluate))
 code("""
 metrics = evaluate(df)
 o = metrics["other_splits"]; print(f"our model on four other ways to divide the rescuers: kappa {min(o['qwk']):.3f} to {max(o['qwk']):.3f}, error {min(o['mae_days']):.1f} to {max(o['mae_days']):.1f} days")
@@ -95,21 +95,33 @@ Averages are close to the truth across the whole range, so the predictions are f
 
 ## Does it help share out money?
 
-This is the job the model does in the product. Each week a pool of donations is shared among waiting animals. We draw groups of 40 unseen listings, give each group a pool worth 40% of its real need, and compare five ways to share it. Money above an animal's real need counts as wasted, although the product would move it on to the next animal.
+This is the job the model does in the product. Each week a pool of donations is shared among waiting animals. We draw groups of 40 unseen listings, give each group a pool worth 40% of its real need, and compare six ways to share it.
+
+Our rule uses the whole prediction, not just its average. It pays for care five days at a time and always picks the days most likely to be needed: almost every animal is still here next week, but only some will be here in month three.
+
+ Money above an animal's real need counts as wasted, although the product would move it on to the next animal.
 """)
 code("""
 r = metrics["share_of_need_met"]
-label = {"newest_first": "newest first", "equal": "equal shares", "cost_only": "by daily cost only", "model": "by predicted need (ours)", "perfect_knowledge": "if we knew the future"}
+label = {"newest_first": "newest first", "equal": "equal shares", "cost_only": "by daily cost only", "average_wait": "by average predicted wait", "model": "by the days most likely needed (ours)", "perfect_knowledge": "if we knew the future"}
 fig, ax = plt.subplots(figsize=(8, 3.2)); k = list(label)[::-1]
-ax.barh([label[x] for x in k], [100 * r[x] for x in k], color=["#c9d3d6"] + ["#0f5c63"] + ["#9aa8ad"] * 3)
+ax.barh([label[x] for x in k], [100 * r[x] for x in k], color=["#c9d3d6"] + ["#0f5c63"] + ["#9aa8ad"] * 4)
 for i, x in enumerate(k): ax.text(100 * r[x] + .3, i, f"{100 * r[x]:.1f}%", va="center")
 ax.set(xlabel="share of real need met", xlim=(0, 45)); plt.tight_layout(); plt.show()
 g = metrics["pool"]["split_gain"]
-for k, t in (("cost_only", "sharing by daily cost"), ("equal", "equal shares")):
+for k, t in (("cost_only", "sharing by daily cost"), ("average_wait", "sharing by average wait"), ("equal", "equal shares")):
     print(f"gain over {t}: {100 * g[k]['mean']:.1f} points (95% range {100 * g[k]['low95']:.1f} to {100 * g[k]['high95']:.1f}, resampling whole rescuers)")
 """)
 md("""
-Most of the gain over equal shares comes from daily cost alone. The wait prediction adds a smaller but steady amount on top.
+Most of the gain over equal shares comes from daily cost alone. The prediction adds a smaller but steady amount on top, and using the whole prediction works better than using its average.
+
+One worry: the test uses the same class midpoints as the model. So we repeat it with a random real wait inside each class (100 to 200 days for the last one).
+""")
+code("""
+r2 = metrics["share_random_days"]
+print("share of need met with random waits:  " + ",  ".join(f"{label[k]} {100 * r2[k]:.1f}%" for k in label))
+""")
+md("""
 
 ## One animal is a guess, a group is a budget
 """)
@@ -170,7 +182,7 @@ md("""
 - **Not cause and effect.** Animals with more photos wait less, but this data can't show that adding photos shortens the wait.
 - **The longest waits are cut off** at 100 days, so real costs for those animals are higher than our goals.
 - **Daily costs are our assumptions.** They change the ringgit amounts and the shares above.
-- **Fairness.** Sharing by predicted need sends more money to animals that wait longer. It never decides which animal is shown or adopted.
+- **Fairness.** Our rule sends more money to animals that wait longer. It never decides which animal is shown or adopted.
 - **Rescuers could enter false details** to raise a goal. The product caps each goal and each rescuer's share of the weekly pool.
 """)
 nb = {"cells": cells, "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"}, "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}

@@ -37,10 +37,24 @@ def daily_cost(df):
     return c * df.Quantity.clip(1, 10).to_numpy()
 
 
-def policy_test(df, exp_days, true_days, weeks=200, seed=1):
-    """Draw groups of 40 held-out listings, split a pool worth 40% of true need, and measure how much true need is met."""
-    r = np.random.default_rng(seed); cost = daily_cost(df); true, pred = true_days * cost, exp_days * cost
-    res = {k: [] for k in ("equal", "newest_first", "cost_only", "model", "perfect_knowledge")}
+def still_waiting(p, day):
+    """Chance that each animal is still waiting on a given day: straight lines between the class edges (7, 30 and 90 days), flat after 90."""
+    s = np.c_[1 - p[:, 0], 1 - p[:, :2].sum(1), 1 - p[:, :3].sum(1), p[:, 4], p[:, 4]]
+    return np.array([np.interp(day, [0, 7, 30, 90, 120], row) for row in s])
+
+
+def share_by_day(p, cost, pool, step=5):
+    """Pay for care five days at a time, always the days most likely to be needed, up to each animal's expected wait."""
+    start = np.arange(0, 120, step); goal = p @ CLASS_DAYS
+    amount = cost[:, None] * np.clip(goal[:, None] - start, 0, step); order = np.argsort(-still_waiting(p, start + step / 2).ravel(), kind="stable")
+    a = amount.ravel()[order]; paid = np.zeros(a.size); paid[order] = np.clip(pool - (np.cumsum(a) - a), 0, a)
+    return paid.reshape(amount.shape).sum(1)
+
+
+def policy_test(df, p, true_days, weeks=200, seed=1):
+    """Draw groups of 40 held-out listings, share a pool worth 40% of true need, and measure how much true need is met."""
+    r = np.random.default_rng(seed); cost = daily_cost(df); true, pred = true_days * cost, (p @ CLASS_DAYS) * cost
+    res = {k: [] for k in ("equal", "newest_first", "cost_only", "average_wait", "model", "perfect_knowledge")}
     for _ in range(weeks):
         i = r.choice(len(df), 40, replace=False); t, pool = true[i], 0.4 * true[i].sum()
         if pool <= 0: continue
@@ -48,21 +62,21 @@ def policy_test(df, exp_days, true_days, weeks=200, seed=1):
         for j in range(40):
             newest[j] = min(left, pred[i][j]); left -= newest[j]
         alloc = {"equal": np.full(40, pool / 40), "newest_first": newest, "cost_only": pool * cost[i] / cost[i].sum(),
-                 "model": pool * pred[i] / pred[i].sum(), "perfect_knowledge": pool * t / t.sum()}
+                 "average_wait": pool * pred[i] / pred[i].sum(), "model": share_by_day(p[i], cost[i], pool), "perfect_knowledge": pool * t / t.sum()}
         for k, a in alloc.items(): res[k].append(np.minimum(a, t).sum() / t.sum())
     return {k: round(float(np.mean(v)), 4) for k, v in res.items()}
 
 
-def pool_checks(df, pred, prior, true, seed=0):
+def pool_checks(df, p, prior, true, seed=0):
     """How far off is the predicted cost of a whole group, and is the money-split gain more than luck?"""
-    r = np.random.default_rng(seed); c = daily_cost(df); g = df.RescuerID.to_numpy(); n = len(df)
+    pred = p @ CLASS_DAYS; r = np.random.default_rng(seed); c = daily_cost(df); g = df.RescuerID.to_numpy(); n = len(df)
     order = np.argsort(pred); cal = [[round(float(pred[i].mean()), 1), round(float(true[i].mean()), 1)] for i in np.array_split(order, 10)]
     err = lambda e, groups: round(float(np.median([abs((e[i] * c[i]).sum() / (true[i] * c[i]).sum() - 1) for i in groups if (true[i] * c[i]).sum() > 0])), 4)
     draws = [r.choice(n, 40, replace=False) for _ in range(2000)]
     ids, inv = np.unique(g, return_inverse=True); by = np.split(np.argsort(inv, kind="stable"), np.cumsum(np.bincount(inv))[:-1]); big = [i for i in by if len(i) >= 30]
-    gain = {"cost_only": [], "equal": []}
+    gain = {"cost_only": [], "equal": [], "average_wait": []}
     for b in range(100):                                        # resample whole rescuers, not single listings
-        i = np.concatenate([by[k] for k in r.integers(0, len(ids), len(ids))]); s = policy_test(df.iloc[i], pred[i], true[i], weeks=100, seed=b)
+        i = np.concatenate([by[k] for k in r.integers(0, len(ids), len(ids))]); s = policy_test(df.iloc[i], p[i], true[i], weeks=100, seed=b)
         for k in gain: gain[k].append(s["model"] - s[k])
     return {"calibration_deciles": cal, "group_of_40_error": {"model": err(pred, draws), "same_wait_for_all": err(prior, draws)},
             "large_rescuer_error": {"n": len(big), "model": err(pred, big), "same_wait_for_all": err(prior, big)},
@@ -95,7 +109,7 @@ def evaluate(df):
         m = m.to_numpy()
         if m.sum() >= 30:
             seg[name] = {"n": int(m.sum()), "mae_days": round(float(np.abs(e - true_days)[m].mean()), 2), "bias_days": round(float((e - true_days)[m].mean()), 2)}
-    out["segments"] = seg; out["share_of_need_met"] = policy_test(df, e, true_days, weeks=600)
+    out["segments"] = seg; out["share_of_need_met"] = policy_test(df, p, true_days, weeks=600)
     redo = []                                                   # the same model on four more ways to divide the rescuers
     for s in range(1, 5):
         q = np.zeros(n)
@@ -103,7 +117,9 @@ def evaluate(df):
             br = breed_table(df.iloc[tr]); q[te] = fit(featurize(df.iloc[tr], br), y[tr]).predict(featurize(df.iloc[te], br)) @ CLASS_DAYS
         redo.append((float(cohen_kappa_score(y, classes(q), weights="quadratic")), float(np.abs(q - true_days).mean())))
     out["other_splits"] = {"qwk": [round(a, 4) for a, _ in redo], "mae_days": [round(b, 2) for _, b in redo]}
-    out["pool"] = pool_checks(df, e, P["prior"] @ CLASS_DAYS, true_days)
+    r = np.random.default_rng(5)                                # the same test with a random real wait inside each class, not its midpoint
+    out["share_random_days"] = policy_test(df, p, r.integers(np.array([0, 1, 8, 31, 100])[y], np.array([0, 7, 30, 90, 200])[y] + 1).astype(float), weeks=600)
+    out["pool"] = pool_checks(df, p, P["prior"] @ CLASS_DAYS, true_days)
     return out
 
 
